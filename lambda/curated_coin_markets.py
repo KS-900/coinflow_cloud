@@ -37,16 +37,12 @@ COINS_MARKETS_SCHEMA = pa.schema([
     pa.field("ath", pa.float64(), nullable=True),
     pa.field("atl", pa.float64(), nullable=True),
     pa.field("last_updated", pa.timestamp("us", tz="UTC"), nullable=True),
-    # TODO: Add any remaining fields you care about (e.g., ath, atl, total_supply)
 ])
 
 
 def _read_raw_records(bucket: str, key: str) -> list[dict]:
     """
-    TODO: Implement reading raw JSON from S3 for the given date `dt`.
-    - Option A (if reading daily prefix): Use s3.list_objects_v2(Bucket=bucket, Prefix=f"{RAW_PREFIX}/dt={dt}/")
-      to find all JSON keys for that day, fetch each via s3.get_object(), and combine the coin dicts.
-    - Option B (if reading latest.json): Fetch f"{RAW_PREFIX}/latest.json" and extract [v["data"] for v in raw.values()].
+    Fetch f"{RAW_PREFIX}/latest.json" and extract [v["data"] for v in raw.values()].
     """
     response = s3.get_object(Bucket=bucket, Key=key)
     raw = json.load(response["Body"])
@@ -57,7 +53,7 @@ def _read_raw_records(bucket: str, key: str) -> list[dict]:
 
 def _normalize_record(raw: dict) -> dict:
     """
-    TODO: Map one raw CoinGecko JSON object to match COINS_MARKETS_SCHEMA field-for-field.
+    Map one raw CoinGecko JSON object to match COINS_MARKETS_SCHEMA field-for-field.
     - Safely cast numeric fields to float or int (handling None values).
     - Parse ISO timestamp strings (e.g., '2026-11-27T08:00:00.000Z') with datetime.fromisoformat().
     """
