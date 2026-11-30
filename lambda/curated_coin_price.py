@@ -46,32 +46,28 @@ def _read_raw_history(bucket: str, key: str) -> dict:
     return raw
 
 
-def _flatten_coin_history(coin_id: str, wrapper: dict, default_chart_days: int) -> list[dict]:
-    """
-    TODO: Explode one coin's parallel arrays ('prices', 'market_caps', 'total_volumes')
-    into a list of flat row dictionaries matching PRICE_HISTORY_SCHEMA.
-
-    Hints:
-    1. Extract `payload = wrapper.get("data", {})` and `chart_days = int(wrapper.get("chart_days", default_chart_days))`.
-    2. Parse `updated_at` with `datetime.fromisoformat(...)` if present.
-    3. Build lookup dicts for market_caps and total_volumes keyed by timestamp_ms:
-         mc_by_ts = {int(ts): val for ts, val in payload.get("market_caps", []) if len(...) == 2}
-         vol_by_ts = {int(ts): val for ts, val in payload.get("total_volumes", []) if len(...) == 2}
-    4. Loop over `[ts_ms, price]` in `payload.get("prices", [])`:
-       - Convert `ts_ms` (milliseconds) to a timezone-aware UTC datetime:
-         `datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)`
-       - Cast `price`, `market_cap`, and `total_volume` to `float(...)` (handling None).
-       - Append one dict matching `PRICE_HISTORY_SCHEMA` to your rows list.
-    """
+def _flatten_coin_history(coin_id: str, wrapper: dict, default_chart_days: int):
     payload = wrapper.get("data", {})
     chart_days = int(wrapper.get("chart_days", default_chart_days))
-    mc_by_ts = {int(ts): val for ts, val in payload.get("market_caps", []) if len((ts, val)) == 2}
-    vol_by_ts = {int(ts): val for ts, val in payload.get("total_volumes", []) if len((ts, val)) == 2}
-    for ts_ms, price in payload.get("prices", []):
-        # Convert milliseconds to seconds and create a UTC datetime
+
+    raw_updated = wrapper.get("updated_at")
+    updated_at = (
+        datetime.fromisoformat(raw_updated.replace("Z", "+00:00"))
+        if raw_updated
+        else None
+    )
+
+    mc_by_ts = {int(item[0]): item[1] for item in payload.get("market_caps", []) if len(item) == 2}
+    vol_by_ts = {int(item[0]): item[1] for item in payload.get("total_volumes", []) if len(item) == 2}
+
+    for item in payload.get("prices", []):
+        if len(item) != 2:
+            continue
+        ts_ms, price = item
         timestamp = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
         market_cap = mc_by_ts.get(int(ts_ms))
         total_volume = vol_by_ts.get(int(ts_ms))
+
         yield {
             "coin_id": coin_id,
             "timestamp": timestamp,
@@ -79,10 +75,9 @@ def _flatten_coin_history(coin_id: str, wrapper: dict, default_chart_days: int) 
             "market_cap": float(market_cap) if market_cap is not None else None,
             "total_volume": float(total_volume) if total_volume is not None else None,
             "chart_days": chart_days,
-            "updated_at": datetime.now(timezone.utc),
+            "updated_at": updated_at,
         }
-    
-    raise NotImplementedError("Implement array-to-row flattening")
+
 
 
 def _write_parquet_to_s3(records: list[dict], bucket: str, key: str) -> int:
