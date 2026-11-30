@@ -35,15 +35,18 @@ COIN_CATEGORIES_SCHEMA = pa.schema([
 
 def _read_raw_categories(bucket: str, key: str) -> dict:
     """
-    TODO: Fetch `key` ('raw/coin_categories/latest.json') from S3
+    Fetch `key` ('raw/coin_categories/latest.json') from S3
     and return the parsed dictionary keyed by `coin_id`.
     """
-    raise NotImplementedError("Implement S3 JSON reader")
+    response = s3.get_object(Bucket=bucket, Key=key)
+    raw = json.load(response["Body"])
+    # Assuming the structure is {coin_id: {...}, ...}
+    return raw
 
 
 def _normalize_coin_category(coin_id: str, wrapper: dict) -> dict:
     """
-    TODO: Map one coin's wrapper object (`{"updated_at": ..., "data": {...}}`)
+    Map one coin's wrapper object (`{"updated_at": ..., "data": {...}}`)
     to match COIN_CATEGORIES_SCHEMA field-for-field.
 
     Hints:
@@ -56,7 +59,21 @@ def _normalize_coin_category(coin_id: str, wrapper: dict) -> dict:
        `sentiment_votes_up_percentage`, `sentiment_votes_down_percentage`), handling `None`.
     5. Return a single dictionary matching every field name in `COIN_CATEGORIES_SCHEMA`.
     """
-    raise NotImplementedError("Implement category normalization")
+    payload = wrapper.get("data", {})
+    updated_at = wrapper.get("updated_at")
+    if updated_at:
+        updated_at = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+
+    categories = [str(c).strip() for c in (payload.get("categories") or []) if c]
+
+    return {
+        "coin_id": coin_id,
+        "symbol": payload.get("symbol"),
+        "name": payload.get("name"),
+        "categories": categories,
+        "category_count": len(categories),
+        "updated_at": updated_at,
+    }
 
 
 def _write_parquet_to_s3(records: list[dict], bucket: str, key: str) -> int:
