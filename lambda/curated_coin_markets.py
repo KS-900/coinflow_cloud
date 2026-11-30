@@ -51,7 +51,7 @@ def _read_raw_records(bucket: str, key: str) -> list[dict]:
     response = s3.get_object(Bucket=bucket, Key=key)
     raw = json.load(response["Body"])
     # Extracting the list of coin records from the raw JSON
-    raw = [coin for coin in raw.values()]
+    raw = [coin["data"] for coin in raw.values() if isinstance(coin, dict) and "data" in coin]
     return raw
 
 
@@ -77,7 +77,6 @@ def _normalize_record(raw: dict) -> dict:
         "atl": float(raw.get("atl")) if raw.get("atl") is not None  else None,
         "last_updated": datetime.fromisoformat(raw.get("last_updated").replace("Z", "+00:00")) if raw.get("last_updated") is not None else None,
     }
-    raise NotImplementedError("Implement field normalization and type casting")
     return raw
 
 
@@ -104,12 +103,12 @@ def _write_parquet_to_s3(records: list[dict], bucket: str, key: str) -> int:
 
 
 def lambda_handler(event, context):
-    bucket = os.environ["S3_BUCKET"]
+    bucket = os.getenv("S3_BUCKET", BUCKET)
 
     # Allow passing {"dt": "2026-11-27"} in the event for manual backfills; default to today (UTC)
     dt = (event.get("dt") if isinstance(event, dict) else None) or datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    raw_records = _read_raw_records(bucket, dt)
+    raw_records = _read_raw_records(bucket, KEY)
     if not raw_records:
         logger.warning("No raw records found for dt=%s; skipping Parquet write.", dt)
         return {"status": "empty", "dt": dt}
@@ -127,3 +126,8 @@ def lambda_handler(event, context):
         "rows": len(normalized),
         "bytes": bytes_written,
     }
+
+# Local runner block
+if __name__ == "__main__":
+    result = lambda_handler({}, None)
+    print(json.dumps(result, indent=2))
