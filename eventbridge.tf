@@ -118,3 +118,81 @@ resource "aws_scheduler_schedule" "coin_categories_schedule" {
     }
   }
 }
+
+resource "aws_scheduler_schedule" "curated_coin_markets_schedule" {
+  name        = "curated-coin-markets-ingest-schedule"
+  description = "Triggers curated_coin_markets_ingest Lambda on a recurring schedule"
+  group_name  = "default"
+
+  # Schedule expression in cron format (UTC time)
+  schedule_expression          = "cron(45 1 * * ? *)"
+  schedule_expression_timezone = "Africa/Johannesburg"
+
+  # Flexible time window spreads API calls slightly to avoid exact-second spikes
+  flexible_time_window {
+    mode                      = "FLEXIBLE"
+    maximum_window_in_minutes = 5
+  }
+
+  target {
+    arn      = aws_lambda_function.curated_coin_markets_ingest.arn
+    role_arn = aws_iam_role.scheduler_role.arn
+  
+    retry_policy {
+      maximum_retry_attempts       = 2
+     maximum_event_age_in_seconds = 3600
+    }
+  }
+}
+
+resource "aws_scheduler_schedule" "curated_coin_price_schedule" {
+  name        = "curated-coin-price-ingest-schedule"
+  description = "Triggers curated_coin_price_ingest Lambda on a recurring schedule"
+  group_name  = "default"
+
+  # Schedule expression in cron format (UTC time)
+  schedule_expression          = "cron(0 2 * * ? *)"
+  schedule_expression_timezone = "Africa/Johannesburg"
+
+  # Flexible time window spreads API calls slightly to avoid exact-second spikes
+  flexible_time_window {
+    mode                      = "FLEXIBLE"
+    maximum_window_in_minutes = 5
+  }
+
+  target {
+    arn      = aws_lambda_function.curated_coin_price_ingest.arn
+    role_arn = aws_iam_role.scheduler_role.arn
+
+    retry_policy {
+      maximum_retry_attempts       = 2
+      maximum_event_age_in_seconds = 3600
+    }
+  }
+}
+
+resource "aws_scheduler_schedule" "curated_coin_categories_schedule" {
+  name        = "curated-coin-categories-ingest-schedule"
+  description = "Triggers curated_coin_categories_ingest Lambda on a recurring schedule"
+  group_name  = "default"
+
+  # Schedule expression in cron format (UTC time)
+  schedule_expression          = "cron(15 2 * * ? *)"
+  schedule_expression_timezone = "Africa/Johannesburg"
+
+  # Flexible time window spreads API calls slightly to avoid exact-second spikes
+  flexible_time_window {
+    mode                      = "FLEXIBLE"
+    maximum_window_in_minutes = 5
+  }
+
+  target {
+    arn      = aws_lambda_function.curated_coin_categories_ingest.arn
+    role_arn = aws_iam_role.scheduler_role.arn
+
+    retry_policy {
+      maximum_retry_attempts       = 2
+      maximum_event_age_in_seconds = 3600
+    }
+  }
+}
