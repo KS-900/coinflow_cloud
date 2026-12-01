@@ -118,7 +118,7 @@ def lambda_handler(event, context):
         logger.warning("Parsed 0 time-series rows from %s", raw_key)
         return {"status": "empty_rows", "dt": dt}
 
-    output_key = f"{CURATED_PREFIX}/dt={dt}/chart_days={chart_days}/coin_price_history.parquet"
+    output_key = output_key = f"{CURATED_PREFIX}/dt={dt}/coin_price_history.parquet"
     bytes_written = _write_parquet_to_s3(all_rows, bucket, output_key)
 
     logger.info(
