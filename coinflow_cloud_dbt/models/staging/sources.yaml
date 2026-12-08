@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: coinflow_curated
+    database: awsdatacatalog
+    schema: coinflow_curated
+    description: "Curated Snappy Parquet tables catalogued by AWS Glue Crawler."
+    tables:
+      - name: coins_markets
+        description: "Daily snapshot of top 100 coins by market cap."
+      - name: coin_price_history
+        description: "90-day historical price, market cap, and volume time series."
+      - name: coin_categories
+        description: "Coin metadata and assigned CoinGecko category tags."

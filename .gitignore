@@ -1,7 +1,48 @@
-# Ignore Terraform state files and build artifacts
+# --- Python & Virtual Environments ---
+coinflow_env/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# --- Terraform (Critical: Never commit state or provider binaries) ---
 .terraform/
 *.tfstate
-*.tfstate.backup
-terraform.tfvars
-lambda/build/
-lambda/*.zip
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# --- AWS Lambda Build Artifacts & Local Test Outputs ---
+lambda/build*/
+*.zip
+payload.json
+out.json
+
+# --- dbt Artifacts & Logs ---
+coinflow_dbt/target/
+coinflow_dbt/dbt_packages/
+coinflow_dbt/logs/
+logs/
+
+
+
+# --- Environment Variables & Secrets ---
+.env
+.env.*
+*.pem
+*.key
+profiles.yml
+
+# --- OS & IDE Files ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
