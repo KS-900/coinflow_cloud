@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: dim_coins
+    description: "Coin dimension table with category mappings and first seen date."
+    columns:
+      - name: coin_id
+        tests:
+          - not_null
+      - name: coin_name
+        tests:
+          - not_null
+      - name: category
+        tests:
+          - not_null
+
+  - name: fct_daily_coin_performance
+    description: "Daily OHLC price, market cap, volume, and 7-day moving average per coin."
+    columns:
+      - name: coin_id
+        tests:
+          - not_null
+      - name: date_stamp
+        tests:
+          - not_null
+      - name: close_price
+        tests:
+          - not_null
+
+  - name: fct_market_summary
+    description: "Daily market-wide total market cap, average volume, top gainer, and top loser."
+    columns:
+      - name: date_stamp
+        tests:
+          - unique
+          - not_null
+      - name: total_market_cap
+        tests:
+          - not_null
+      - name: top_gainer
+        tests:
+          - not_null
+      - name: top_loser
+        tests:
+          - not_null

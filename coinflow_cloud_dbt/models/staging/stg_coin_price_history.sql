@@ -7,9 +7,9 @@ renamed as (
         coin_id,
         "timestamp" as recorded_at,
         date_trunc('day', "timestamp") as recorded_date,
-        round(cast(price as double), 2) as price_usd,
-        round(cast(market_cap as double), 2) as market_cap_usd,
-        round(cast(total_volume as double), 2) as total_volume_usd,
+        cast(price as double) as price_usd,
+        nullif(cast(market_cap as double), 0) as market_cap_usd,
+        cast(total_volume as double) as total_volume_usd,
         cast(chart_days as bigint) as chart_days,
         updated_at as ingested_at,
         cast(dt as date) as snapshot_date

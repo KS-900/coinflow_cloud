@@ -11,7 +11,7 @@ resource "aws_athena_workgroup" "dbt_workgroup" {
   state       = "ENABLED"
 
   configuration {
-    enforce_workgroup_configuration    = true
+    enforce_workgroup_configuration    = false
     publish_cloudwatch_metrics_enabled = true
     bytes_scanned_cutoff_per_query     = 10737418240 # 10 GB safety limit
 
