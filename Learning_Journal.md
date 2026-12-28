@@ -1,73 +1,74 @@
-# Learning Journal: AWS CoinGecko Data Pipeline
+# CoinFlow Cloud — Data Engineering Learning Journal
 
-## Phase 1: Ingest, Convert & Catalogue (Bronze → Silver)
-
-### 1. Architecture Decisions: Why I Built It This Way
-* **Bronze (`raw/`) vs. Silver (`curated/`):**
-  * `raw/` preserves immutable JSON responses from CoinGecko as a source of truth.
-  * `curated/` converts raw JSON into **Snappy-compressed Parquet** with strict schemas so analytical queries run faster, scan fewer bytes, and never fail on unexpected data types.
-* **Single Upserted File (`latest.json`):**
-  * Implemented a read-merge-write (upsert) pattern keyed by `coin_id` instead of creating duplicate timestamped files, ensuring each coin updates with the latest snapshot while preserving older records on partial runs.
-* **Three Separate Conversion Scripts (`curated_coin_markets.py`, `curated_coin_price.py`, `curated_coin_categories.py`):**
-  * Kept conversion scripts separate because each dataset has a different grain (flat rows vs. exploded 90-day time-series arrays vs. nested category lists), isolating failures and memory needs.
-* **File Structure vs. Table Structure:**
-  * **File Format (Parquet + Snappy):** Columnar layout inside a single file that shrinks storage and lets query engines skip unread columns.
-  * **Table Structure (Hive Partitions `dt=YYYY-MM-DD/`):** Folder naming convention enabling **partition pruning** in Athena.
-* **Explicit `pyarrow.Schema` Over Inference:**
-  * Enforced strict types (`float64`, `int64`, `list_(string)`, `timestamp("us", tz="UTC")`) upfront so `null` values or integer/float shifts in JSON fail at ingestion rather than breaking downstream SQL.
-
-### 2. Phase 1 Errors & Fixes
-* **S3 `AccessDenied` on Initial Upsert:** Calling `s3.get_object()` on a non-existent key returns `AccessDenied` (not `NoSuchKey`) when `s3:ListBucket` is omitted. Handled both error codes to initialize `{}` on first run.
-* **Terminal Appearing Hung After `aws logs tail --follow`:** Lambda finished cleanly (`END RequestId`), but `--follow` streams logs forever. Switched to `aws logs tail <log-group> --since 15m`.
-* **Terraform `MalformedPolicyDocument`:** Fixed typo in IAM trust policy principal to `"amazonaws.com"`.
-* **Athena `HIVE_INVALID_METADATA` (Duplicate Columns):** Removed `chart_days=90/` from the S3 folder path because `chart_days` already existed inside the Parquet schema; deleted stale Glue table metadata and re-crawled.
+**Last Updated:** December 29, 2026  
+**AWS Region:** `af-south-1` (Cape Town)  
+**Status:** End-to-End Production Pipeline Live & Automated (`SUCCEEDED`)
 
 ---
 
-## Phase 2: Transform Where the Data Lives (Silver → Gold with `dbt-athena`)
+## 1. Architecture Overview
 
-### 1. Separating Storage, Metadata, and Compute (COIN-101)
-* **Why `dbt-athena`:** Rather than moving data into an expensive always-on warehouse, `dbt-athena` transforms data directly where it lives on S3 using serverless Trino/Presto SQL.
-* **Why a Dedicated Athena Workgroup (`coinflow-dbt-workgroup`):**
-  * Isolates dbt query output metadata (`s3://aws-coinflow-s3-bucket/athena-results/dbt/`) from ad-hoc console queries.
-  * Enforces a **10 GB per-query scan limit** (`bytes_scanned_cutoff_per_query`) as a cost-protection guardrail.
-* **Why Separate Glue Databases (`coinflow_curated` vs. `coinflow_analytics`):**
-  * `coinflow_curated` is managed by the AWS Glue Crawler (Silver layer).
-  * `coinflow_analytics` is managed by dbt (Staging views, Intermediate models, and Gold marts), preventing the Glue Crawler from accidentally scanning temporary dbt staging folders.
-* **Why `s3_data_dir` (`s3://aws-coinflow-s3-bucket/analytics/`):** Keeps Gold/analytics Parquet/Iceberg files cleanly separated from `raw/` and `curated/`.
+`coinflow_cloud` is a serverless, event-driven ELT data pipeline built on AWS and managed with Terraform:
 
-### 2. Source Declarations & Staging Layer (COIN-102)
-* **Why `sources.yml`:** Declaring `coinflow_curated` tables as dbt sources tracks data lineage from Silver to Gold and enables source freshness checks.
-* **Why Staging Models (`stg_*`) Materialize as Views:**
-  * Staging models (`stg_coins_markets`, `stg_coin_price_history`, `stg_coin_categories`) rename fields, cast types safely (`try_cast`, `double`, `bigint`), and handle Athena/Trino SQL rules (such as quoting reserved keywords like `"timestamp"`).
-  * Materializing staging as `view` costs **$0 in S3 storage** and executes on-the-fly when downstream tables build.
-
-### 3. Phase 2 Errors, Environment Gotchas & Fixes
-* **Windows AppLocker Blocking `pip.exe` & `dbt.exe`:**
-  * *Cause:* Windows Application Control blocked standalone `.exe` shims inside `coinflow_env\Scripts\`.
-  * *Fix:* Invoked both tools as Python modules (`python -m pip install dbt-core dbt-athena-community` and `function dbt { python -m dbt.cli.main @args }`).
-* **Trino/Athena SQL Dialect Differences:**
-  * *Fix:* Used double quotes (`"timestamp"`) instead of MySQL/Hive backticks for reserved words, `double` instead of `float64`, and `try_cast(... as date)` for safe date parsing.
-* **Repository Hygiene (`.gitignore`):**
-  * Excluded `.terraform/`, `*.tfstate`, `coinflow_env/`, `lambda/build*/`, `payload.json`, `out.json`, `profiles.yml`, and `coinflow_dbt/target/` so secrets, Terraform state, and large binaries are never committed to Git.
+1. **Orchestration & Scheduling**
+   - **EventBridge Scheduler (`coinflow-daily-elt-schedule`):** Enabled daily trigger at **04:00 SAST (`Africa/Johannesburg`)**.
+   - **AWS Step Functions (`coinflow-daily-pipeline`):** Coordinates sequential and parallel stages with retry policies and failure halting.
+2. **Bronze Layer — Raw Ingestion (JSON in S3)**
+   - **Lambdas:** `coin_categories_ingest`, `coin_markets_ingest`, and `coin_history_ingest` (executed in two sequential batches to respect CoinGecko API rate limits).
+   - **Storage:** Partitioned raw JSON payloads landed in Amazon S3.
+3. **Silver Layer — Curated Parquet Transformation**
+   - **Parallel Lambdas:** `curated_coin_categories_ingest`, `curated_coin_markets_ingest`, and `curated_coin_price_ingest` run concurrently inside a Step Functions `Parallel` state (`ParallelCuratedIngest`).
+   - **Runtime Dependencies:** Powered by the AWS-managed `AWSSDKPandas-Python312:15` Lambda Layer (`pyarrow`, `pandas`, `awswrangler`) with `512 MB` memory.
+4. **Metadata Catalog**
+   - **AWS Glue Crawler:** Automatically discovers schema and partitions from curated Parquet prefixes and updates the AWS Glue Data Catalog (`coinflow_curated`).
+5. **Gold Layer — Analytics Engineering (`dbt-core` + Athena Iceberg)**
+   - **Containerized Lambda (`coinflow-dbt-runner`):** Runs `dbt-core==1.12.8` and `dbt-athena-community==1.11.3` from an Amazon ECR image (`linux/amd64`, `1024 MB` memory).
+   - **Models & Data Quality:** Builds staging views, incremental Apache Iceberg intermediate models (`int_coin_daily_metrics`), and Gold star-schema marts (`dim_coins`, `fct_daily_coin_performance`, `fct_market_summary`) in `coinflow_analytics`, followed by 13 automated `dbt test` checks.
 
 ---
 
-## Useful CLI Commands Reference
+## 2. Production Debugging & Root-Cause Log
 
-```powershell
-# --- Python & Packaging ---
-python -m pip install boto3 pyarrow dbt-core dbt-athena-community
-python -c "import ast; ast.parse(open('lambda/coin_history.py', encoding='utf-8').read()); print('syntax OK')"
+### Issue 1: `Runtime.ImportModuleError: No module named 'curated_coin_price'`
+- **Symptom:** `curated_coin_price_ingest` failed immediately on invocation inside Step Functions.
+- **Root Cause:** Terraform's `data "archive_file"` zipped `${path.module}/curated_coin_price/build`, which did not contain `curated_coin_price.py` from `lambda/`. Additionally, the IAM policy for `curated_coin_price` restricted `s3:GetObject` and `s3:PutObject` to a narrow sub-prefix (`/raw/curated_coin_price/*`) rather than reading `raw/*` and writing `curated/*`.
+- **Resolution:**
+  - Copied `lambda/curated_coin_*.py` into each function's respective `build/` folder before packaging.
+  - Updated IAM policies across all three curated Lambdas to allow `s3:GetObject` and `s3:PutObject` across `${aws_s3_bucket.raw.arn}/*` and `s3:ListBucket` on `${aws_s3_bucket.raw.arn}`.
 
-# --- AWS Lambda & Glue ---
-aws lambda invoke --function-name coin_history_ingest --cli-read-timeout 900 out.json
-aws logs tail /aws/lambda/coin_history_ingest --since 15m
-aws glue start-crawler --name coinflow-curated-crawler
-aws glue get-tables --database-name coinflow_analytics --query "TableList[].{Name:Name, Type:TableType}" --output table
+### Issue 2: `Runtime.ImportModuleError: No module named 'pyarrow'`
+- **Symptom:** `curated_coin_markets_ingest` and `curated_coin_price_ingest` failed during module import after zipping the scripts.
+- **Root Cause:** Packaging `pyarrow` and `pandas` on Windows produces incompatible binaries and exceeds standard zip deployment limits.
+- **Resolution:**
+  - Attached the official AWS SDK for pandas managed layer (`arn:aws:lambda:af-south-1:336392948345:layer:AWSSDKPandas-Python312:15`) to all three curated Lambdas and increased `memory_size` from `256 MB` to `512 MB`.
+  - **IAM Gotcha Learned:** Calling `lambda:ListLayerVersions` against AWS's public layer account (`336392948345`) returns `403 AccessDeniedException` because public layer policies only grant `lambda:GetLayerVersion` on explicit versioned ARNs. Hardcoding the full versioned ARN (`...:15`) directly in Terraform's `layers` list resolves this cleanly.
 
-# --- dbt-athena (with Windows AppLocker workaround) ---
-function dbt { python -m dbt.cli.main @args }
-dbt debug
-dbt run --select staging
-dbt show --select stg_coins_markets --limit 5
+### Issue 3: `dbt run` Failure — `MERGE_TARGET_ROW_MULTIPLE_MATCHES`
+- **Symptom:** `coinflow-dbt-runner` passed 6 of 9 models (`stg_*`, `int_coin_categories_unnested`, `int_coins_enriched`, `dim_coins`) but failed on `int_coin_daily_metrics` with:
+  `MERGE_TARGET_ROW_MULTIPLE_MATCHES: One MERGE target table row matched more than one source row`.
+- **Root Cause:** `int_coin_daily_metrics` uses an Iceberg `merge` strategy on `unique_key=['coin_id', 'date_stamp']`. While `history_info` properly grouped price points by `(coin_id, date_stamp)`, its `left join` to `market_info` (`stg_coins_markets`) was ungrouped. Because `stg_coins_markets` contains multiple daily snapshots (`dt`) per `coin_id`, the join duplicated rows per `(coin_id, date_stamp)`.
+- **Resolution:**
+  - Deduplicated `market_info` in `models/intermediate/int_coin_daily_metrics.sql` using `group by coin_id` with `arbitrary(coin_name) as name_of_coin`, guaranteeing a strict 1-to-1 join.
+  - Rebuilt the Docker image with `--no-cache --platform linux/amd64 --provenance=false`, pushed `:latest` to Amazon ECR, and ran `aws lambda update-function-code` so Lambda pulled the updated container digest without needing a Terraform state change.
+
+### Issue 4: Running `dbt-core` Inside AWS Lambda's Read-Only `/var/task`
+- **Pattern Applied in `dbt_runner.py`:**
+  - Replaced POSIX `multiprocessing.Lock` / `RLock` with `threading` equivalents because AWS Lambda lacks `/dev/shm`.
+  - Copied `/var/task/coinflow_cloud_dbt` to `/tmp/coinflow_cloud_dbt` (ignoring local `target/`, `logs/`, and `*.msgpack` artifacts) and ran `dbt` with `--threads 1 --single-threaded`.
+
+---
+
+## 3. Key Takeaways & Best Practices
+
+- **Iceberg `MERGE` Hygiene:** Always verify that every CTE joined into an incremental Iceberg model preserves the exact grain of `unique_key` before the final `SELECT`.
+- **Managed Layers Over Cross-Platform Wheels:** When developing on Windows for Python Lambdas in `af-south-1`, use AWS-managed `AWSSDKPandas` layers with explicit versioned ARNs instead of bundling `pyarrow`/`pandas` locally.
+- **Containerized `dbt` on Lambda:** Container images (`package_type = "Image"`) cleanly isolate `dbt-core` and `dbt-athena-community` dependencies; remember `--provenance=false` when building with Docker Buildx so AWS Lambda accepts the image manifest.
+- **End-to-End Observability:** Combining Step Functions `get-execution-history` (to pinpoint the failing state) with CloudWatch `filter-log-events` (to inspect exact SQL/Python stack traces) isolates failures across serverless boundaries in minutes.
+
+---
+
+## 4. Next Roadmap Milestones
+
+- [ ] **BI & Visualization:** Connect Power BI, Amazon QuickSight, or a Streamlit app to Athena `coinflow_analytics` marts.
+- [ ] **Proactive Alerting:** Add an Amazon SNS topic and Step Functions `Catch` block to send email/Slack notifications on pipeline failure.
+- [ ] **CI/CD Automation:** Configure GitHub Actions to run `dbt parse` / SQL linting, build & push the `coinflow-dbt-runner` ECR image, and apply Terraform changes on push to `main`.
