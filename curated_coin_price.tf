@@ -11,20 +11,16 @@ resource "aws_iam_role" "curated_coin_price" {
 
 data "aws_iam_policy_document" "curated_coin_price_perms" {
   statement {
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.raw.arn}/raw/curated_coin_price/*"]
-  }
-  statement {
-    actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["arn:aws:logs:*:*:*"]
-  }
-  statement {
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.raw.arn}/raw/curated_coin_price/*"]
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${aws_s3_bucket.raw.arn}/*"]
   }
   statement {
     actions   = ["s3:ListBucket"]
     resources = ["${aws_s3_bucket.raw.arn}"]
+  }
+  statement {
+    actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["arn:aws:logs:*:*:*"]
   }
 }
 
@@ -42,12 +38,13 @@ resource "aws_lambda_function" "curated_coin_price_ingest" {
   filename         = data.archive_file.curated_coin_price_zip.output_path
   source_code_hash = data.archive_file.curated_coin_price_zip.output_base64sha256
   timeout          = 900
-  memory_size      = 256
+  memory_size      = 512
+    layers = ["arn:aws:lambda:af-south-1:336392948345:layer:AWSSDKPandas-Python312:15"]
 
   environment {
     variables = {
-      S3_BUCKET                   = aws_s3_bucket.raw.bucket
-      COINGECKO_CHART_DAYS           = "90"
+      S3_BUCKET            = aws_s3_bucket.raw.bucket
+      COINGECKO_CHART_DAYS = "90"
     }
   }
 }

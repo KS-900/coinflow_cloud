@@ -36,8 +36,10 @@ history_info as (
 market_info as (
     select
         coin_id,
-        coin_name as name_of_coin
+        arbitrary(coin_name) as name_of_coin
     from {{ ref('stg_coins_markets') }}
+    where coin_id is not null
+    group by coin_id
 ),
 
 metrics_data as (
