@@ -47,15 +47,25 @@ resource "aws_iam_role_policy" "dbt_lambda_athena_glue_s3" {
         Action = [
           "glue:GetDatabase",
           "glue:GetDatabases",
+          "glue:CreateDatabase",
           "glue:GetTable",
           "glue:GetTables",
+          "glue:GetTableVersion",        
+          "glue:GetTableVersions",       
           "glue:CreateTable",
           "glue:UpdateTable",
           "glue:DeleteTable",
+          "glue:DeleteTableVersion",     
+          "glue:BatchDeleteTable",       
+          "glue:BatchDeleteTableVersion",
           "glue:GetPartition",
           "glue:GetPartitions",
-          "glue:BatchCreatePartition",
-          "glue:BatchDeletePartition"
+          "glue:BatchGetPartition",      
+          "glue:CreatePartition",
+          "glue:BatchCreatePartition",   
+          "glue:UpdatePartition",
+          "glue:DeletePartition",
+          "glue:BatchDeletePartition"    
         ]
         Resource = "*"
       },

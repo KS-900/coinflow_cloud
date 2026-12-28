@@ -1,7 +1,17 @@
 import logging
+import multiprocessing
+import multiprocessing.context
 import os
 import shutil
-from dbt.cli.main import dbtRunner
+import threading
+
+# AWS Lambda has no /dev/shm; replace POSIX multiprocessing locks with threading locks
+multiprocessing.RLock = threading.RLock
+multiprocessing.Lock = threading.Lock
+multiprocessing.context.BaseContext.RLock = lambda self: threading.RLock()
+multiprocessing.context.BaseContext.Lock = lambda self: threading.Lock()
+
+from dbt.cli.main import dbtRunner  # noqa: E402
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -11,10 +21,14 @@ WRITABLE_DIR = "/tmp/coinflow_cloud_dbt"
 
 
 def _prepare_writable_project() -> str:
-    """Copy dbt project to /tmp so dbt can write target/ and logs/ inside Lambda."""
+    """Copy dbt project to /tmp and remove Windows target/logs artifacts."""
     if os.path.exists(WRITABLE_DIR):
         shutil.rmtree(WRITABLE_DIR)
-    shutil.copytree(PROJECT_DIR, WRITABLE_DIR)
+    shutil.copytree(
+        PROJECT_DIR,
+        WRITABLE_DIR,
+        ignore=shutil.ignore_patterns("target", "logs", "*.msgpack"),
+    )
     return WRITABLE_DIR
 
 
@@ -38,6 +52,9 @@ def lambda_handler(event, context):
             work_dir,
             "--target",
             "dev",
+            "--threads",
+            "1",
+            "--single-threaded",
         ]
         res = dbt.invoke(cli_args)
 
